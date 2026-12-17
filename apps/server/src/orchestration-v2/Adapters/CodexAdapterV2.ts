@@ -8293,9 +8293,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
-            const started = yield* client
-              .request("turn/start", turnStartParams)
-              .pipe(withAppServerDeadline("turn/start"));
+            const started = yield* client.request("turn/start", turnStartParams).pipe(
+              withAppServerDeadline("turn/start"),
+              // Admin-managed Codex workspaces can restrict the reviewer (e.g. AutoReview only).
+              // Retry without our override so Codex applies its managed default.
+              Effect.catchIf(
+                (error) =>
+                  isCodexAppServerRequestError(error) &&
+                  error.errorMessage.includes("approvals_reviewer") &&
+                  turnStartParams.approvalsReviewer !== undefined,
+                () => {
+                  const { approvalsReviewer: _omitted, ...withoutReviewer } = turnStartParams;
+                  return client
+                    .request("turn/start", withoutReviewer)
+                    .pipe(withAppServerDeadline("turn/start"));
+                },
+              ),
+            );
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
